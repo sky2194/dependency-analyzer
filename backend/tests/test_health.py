@@ -73,3 +73,23 @@ class TestHealthDbCache:
         _app._health_db_cache['ts'] -= _app._HEALTH_DB_FAIL_TTL + 1
         with patch('db.last_sync_time', return_value='2024-06-01T00:00:00+00:00'):
             assert client.get('/api/health').get_json()['db_connected'] is True
+
+
+class TestHealthCommit:
+    """CI waits for /api/health to report the merged commit before smoke-testing."""
+
+    def test_commit_is_public(self, client):
+        with patch('app.DEPLOYED_COMMIT', 'abc123'):
+            assert client.get('/api/health').get_json()['commit'] == 'abc123'
+
+    def test_env_var_overrides_git(self, monkeypatch):
+        from app import _detect_commit
+        monkeypatch.setenv('GIT_COMMIT', 'deadbeef')
+        assert _detect_commit() == 'deadbeef'
+
+    def test_reads_git_checkout(self, monkeypatch):
+        import subprocess
+        from app import _detect_commit
+        monkeypatch.delenv('GIT_COMMIT', raising=False)
+        expected = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+        assert _detect_commit() == (expected or None)
