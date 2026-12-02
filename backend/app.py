@@ -770,21 +770,38 @@ def _health_db_status():
     _health_db_cache.update(ts=now, ttl=ttl, value=value)
     return value
 
-def _detect_commit():
+_SHA_RE = re.compile(r'^[0-9a-f]{40}$')
+
+def _detect_commit(repo_root=None):
     """Git commit this process is running, so CI can tell when a deploy is live.
-    GIT_COMMIT wins if set; otherwise read the checkout the server runs from."""
+    GIT_COMMIT wins if set; otherwise read .git directly. This avoids running the
+    git binary, which can fail under systemd (PATH, repo ownership, no HOME)."""
     sha = os.environ.get('GIT_COMMIT', '').strip()
     if sha:
         return sha
+    if repo_root is None:
+        repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    git_dir = os.path.join(repo_root, '.git')
     try:
-        import subprocess
-        out = subprocess.run(['git', '-c', 'safe.directory=*', 'rev-parse', 'HEAD'], cwd=os.path.dirname(os.path.abspath(__file__)),
-                             capture_output=True, text=True, timeout=5)
-        if out.returncode != 0:
-            return None
-        return out.stdout.strip() or None
+        with open(os.path.join(git_dir, 'HEAD')) as f:
+            head = f.read().strip()
+        if not head.startswith('ref: '):
+            return head if _SHA_RE.match(head) else None   # detached HEAD
+        ref = head[5:]
+        ref_file = os.path.join(git_dir, *ref.split('/'))
+        if os.path.exists(ref_file):
+            with open(ref_file) as f:
+                sha = f.read().strip()
+            return sha if _SHA_RE.match(sha) else None
+        # Ref may only exist in packed-refs (e.g. after `git gc`)
+        with open(os.path.join(git_dir, 'packed-refs')) as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) == 2 and parts[1] == ref and _SHA_RE.match(parts[0]):
+                    return parts[0]
     except Exception:
-        return None
+        pass
+    return None
 
 # Read once at startup: a deploy restarts the process, which picks up the new commit.
 DEPLOYED_COMMIT = _detect_commit()
