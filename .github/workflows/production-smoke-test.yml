@@ -4,9 +4,47 @@ on:
   push:
     branches: [main]
 
+# A newer merge supersedes an older run: production will skip straight to the
+# newer commit, so the older run's wait could never succeed.
+concurrency:
+  group: production-smoke-tests
+  cancel-in-progress: true
+
 jobs:
+  # Production redeploys after a push to main and restarts the backend. Testing
+  # before that finishes hits the old code or a restarting server (502s), so
+  # wait until /api/health reports this exact commit and stays up.
+  wait-for-deploy:
+    name: Wait for production deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Wait for /api/health to report this commit
+        env:
+          HEALTH_URL: https://www.depanalyzer.com/api/health
+          MAX_WAIT_SECONDS: 600
+          STABLE_CHECKS: 3
+        run: |
+          deadline=$(( $(date +%s) + MAX_WAIT_SECONDS ))
+          ok=0
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            commit=$(curl -fsS -m 10 "$HEALTH_URL" | jq -r '.commit // empty' 2>/dev/null || true)
+            if [ "$commit" = "$GITHUB_SHA" ]; then
+              ok=$((ok + 1))
+              echo "Production is on $GITHUB_SHA ($ok/$STABLE_CHECKS)"
+              [ "$ok" -ge "$STABLE_CHECKS" ] && exit 0
+            else
+              ok=0
+              echo "Waiting: production reports '${commit:-no commit or unreachable}', want $GITHUB_SHA"
+            fi
+            sleep 10
+          done
+          echo "::error::Production did not report commit $GITHUB_SHA within ${MAX_WAIT_SECONDS}s — was it deployed?"
+          exit 1
+
   api-tests:
     name: API Tests (production)
+    needs: wait-for-deploy
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -38,6 +76,7 @@ jobs:
 
   e2e-tests:
     name: E2E Tests (production)
+    needs: wait-for-deploy
     runs-on: ubuntu-latest
     timeout-minutes: 30
 

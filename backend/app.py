@@ -770,6 +770,25 @@ def _health_db_status():
     _health_db_cache.update(ts=now, ttl=ttl, value=value)
     return value
 
+def _detect_commit():
+    """Git commit this process is running, so CI can tell when a deploy is live.
+    GIT_COMMIT wins if set; otherwise read the checkout the server runs from."""
+    sha = os.environ.get('GIT_COMMIT', '').strip()
+    if sha:
+        return sha
+    try:
+        import subprocess
+        out = subprocess.run(['git', '-c', 'safe.directory=*', 'rev-parse', 'HEAD'], cwd=os.path.dirname(os.path.abspath(__file__)),
+                             capture_output=True, text=True, timeout=5)
+        if out.returncode != 0:
+            return None
+        return out.stdout.strip() or None
+    except Exception:
+        return None
+
+# Read once at startup: a deploy restarts the process, which picks up the new commit.
+DEPLOYED_COMMIT = _detect_commit()
+
 @app.route('/api/health', methods=['GET'])
 def health():
     from datetime import datetime, timezone
@@ -786,6 +805,7 @@ def health():
     public = {
         'status': 'ok',
         'version': '1.0.0',
+        'commit': DEPLOYED_COMMIT,
         'osv_synced_at': osv_synced_at,
         'db_connected':  db_ok,
     }
