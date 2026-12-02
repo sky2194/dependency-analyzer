@@ -9,9 +9,14 @@ export const saveProjectScan = (projectName, scanResult) => {
   if (!projects[projectName]) {
     projects[projectName] = []
   }
-  
+
+  // Same scan seen again (page refresh, revisiting a shared link) — don't duplicate
+  const txn = scanResult.transaction_id
+  if (txn && projects[projectName].some(s => s.transaction_id === txn)) return null
+
   const scan = {
-    id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`,
+    transaction_id: txn,
     timestamp: Date.now(),
     summary: scanResult.summary,
     packages: scanResult.grouped_packages?.length || 0,
