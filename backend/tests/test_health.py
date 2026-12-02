@@ -93,3 +93,36 @@ class TestHealthCommit:
         monkeypatch.delenv('GIT_COMMIT', raising=False)
         expected = subprocess.run(['git', 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
         assert _detect_commit() == (expected or None)
+
+    def _repo(self, tmp_path, head, refs=None, packed=None):
+        g = tmp_path / '.git'
+        (g / 'refs' / 'heads').mkdir(parents=True)
+        (g / 'HEAD').write_text(head)
+        for name, sha in (refs or {}).items():
+            (g / 'refs' / 'heads' / name).write_text(sha + '\n')
+        if packed:
+            (g / 'packed-refs').write_text(packed)
+        return str(tmp_path)
+
+    def test_loose_ref(self, tmp_path, monkeypatch):
+        from app import _detect_commit
+        monkeypatch.delenv('GIT_COMMIT', raising=False)
+        root = self._repo(tmp_path, 'ref: refs/heads/main\n', refs={'main': 'a' * 40})
+        assert _detect_commit(root) == 'a' * 40
+
+    def test_packed_ref(self, tmp_path, monkeypatch):
+        from app import _detect_commit
+        monkeypatch.delenv('GIT_COMMIT', raising=False)
+        packed = '# pack-refs with: peeled\n' + 'b' * 40 + ' refs/heads/main\n'
+        root = self._repo(tmp_path, 'ref: refs/heads/main\n', packed=packed)
+        assert _detect_commit(root) == 'b' * 40
+
+    def test_detached_head(self, tmp_path, monkeypatch):
+        from app import _detect_commit
+        monkeypatch.delenv('GIT_COMMIT', raising=False)
+        assert _detect_commit(self._repo(tmp_path, 'c' * 40 + '\n')) == 'c' * 40
+
+    def test_no_repo_returns_none(self, tmp_path, monkeypatch):
+        from app import _detect_commit
+        monkeypatch.delenv('GIT_COMMIT', raising=False)
+        assert _detect_commit(str(tmp_path)) is None
