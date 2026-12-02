@@ -9,6 +9,8 @@ import logging
 import copy
 import json
 import time
+import hmac
+import re
 
 # Ensure backend directory is in Python path for local imports
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -52,7 +54,7 @@ def _init_db():
 
 _init_db()
 
-# ── Hourly sync scheduler ──────────────────────────────────────────────────
+# ── Daily sync scheduler ──────────────────────────────────────────────────
 def _start_scheduler():
     try:
         from apscheduler.schedulers.background import BackgroundScheduler
@@ -60,7 +62,7 @@ def _start_scheduler():
         from sync.epss_kev_sync import sync_epss, sync_kev
 
         scheduler = BackgroundScheduler()
-        # OSV delta: every 5 minutes — only fetches records changed since last sync
+        # OSV delta: daily — only fetches records changed since last sync
         scheduler.add_job(sync_all,  'interval', hours=24, id='osv_sync',  replace_existing=True)
         # EPSS + KEV: daily
         scheduler.add_job(sync_epss, 'interval', hours=24, id='epss_sync', replace_existing=True)
@@ -70,7 +72,7 @@ def _start_scheduler():
         scheduler.add_job(purge_expired_resolver_cache,  'interval', hours=24, id='resolver_cache_purge', replace_existing=True)
         scheduler.add_job(purge_expired_scan_snapshots, 'interval', hours=24, id='scan_snapshot_purge',  replace_existing=True)
         scheduler.start()
-        log.info("Sync scheduler started (OSV hourly, EPSS/KEV daily)")
+        log.info("Sync scheduler started (OSV, EPSS, KEV daily)")
     except Exception as e:
         log.warning(f"Scheduler not started: {e}")
 
@@ -87,6 +89,13 @@ def parse_allowed_origins():
 
 ALLOWED_ORIGINS = parse_allowed_origins()
 ALLOW_VERCEL_PREVIEWS = os.environ.get('ALLOW_VERCEL_PREVIEWS', 'true').lower() == 'true'
+# Only this project's preview deployments, e.g.
+#   https://dependency-analyzer-git-<branch>-sky2194s-projects.vercel.app
+#   https://dependency-analyzer-<hash>-sky2194s-projects.vercel.app
+VERCEL_PREVIEW_RE = re.compile(os.environ.get(
+    'VERCEL_PREVIEW_PATTERN',
+    r'^https://dependency-analyzer-[a-z0-9-]+-sky2194s-projects\.vercel\.app$'
+))
 CORS(app, origins=ALLOWED_ORIGINS, allow_headers=['Content-Type'], methods=['GET', 'POST', 'OPTIONS'])
 
 MAX_CONTENT_SIZE = 512 * 1024
@@ -128,6 +137,7 @@ class RateLimiter:
                 return True, None
         else:
             # In-memory fallback
+            self._prune(now)
             self._store[client_id] = [t for t in self._store[client_id] if now - t < RATE_WINDOW]
             if len(self._store[client_id]) >= RATE_LIMIT:
                 retry = int(RATE_WINDOW - (now - self._store[client_id][0]))
@@ -135,10 +145,28 @@ class RateLimiter:
             self._store[client_id].append(now)
             return True, None
 
+    def _prune(self, now):
+        """Drop clients with no requests in the current window so the store
+        can't grow without bound. Runs at most once per window."""
+        if now - getattr(self, '_last_prune', 0) < RATE_WINDOW:
+            return
+        self._last_prune = now
+        for key in [k for k, ts in self._store.items() if not ts or now - ts[-1] >= RATE_WINDOW]:
+            del self._store[key]
+
 _rate_limiter = RateLimiter(use_redis=os.environ.get('USE_REDIS_RATE_LIMIT', 'false').lower() == 'true')
 
+# Number of reverse proxies in front of gunicorn that append to X-Forwarded-For
+# (nginx = 1). Entries before those are client-supplied and can be spoofed, so
+# the client is the entry added by the outermost trusted proxy.
+TRUSTED_PROXY_COUNT = int(os.environ.get('TRUSTED_PROXY_COUNT', '1'))
+
 def get_client_id():
-    return request.headers.get('X-Forwarded-For', request.remote_addr)
+    xff = request.headers.get('X-Forwarded-For', '')
+    hops = [h.strip() for h in xff.split(',') if h.strip()]
+    if TRUSTED_PROXY_COUNT > 0 and len(hops) >= TRUSTED_PROXY_COUNT:
+        return hops[-TRUSTED_PROXY_COUNT]
+    return request.remote_addr or 'unknown'
 
 def is_origin_allowed(origin):
     if not origin:
@@ -146,7 +174,7 @@ def is_origin_allowed(origin):
     origin = origin.rstrip('/')
     if '*' in ALLOWED_ORIGINS or origin in ALLOWED_ORIGINS:
         return True
-    return ALLOW_VERCEL_PREVIEWS and origin.startswith('https://') and origin.endswith('.vercel.app')
+    return ALLOW_VERCEL_PREVIEWS and bool(VERCEL_PREVIEW_RE.match(origin))
 
 def rate_limited(f):
     @wraps(f)
@@ -751,7 +779,9 @@ def health():
 
     # Internal token allows frontend/monitoring to see full details
     # Public callers get minimal response only
-    internal = request.headers.get('X-Internal-Token') == os.environ.get('INTERNAL_TOKEN', '')
+    expected = os.environ.get('INTERNAL_TOKEN', '')
+    provided = request.headers.get('X-Internal-Token', '')
+    internal = bool(expected) and hmac.compare_digest(provided.encode(), expected.encode())
 
     public = {
         'status': 'ok',

@@ -51,6 +51,7 @@ export default function FileUpload({ onAnalyze, loading, onEcosystemChange }) {
   }
 
   const handleFile = f => {
+    if (!f) return
     const e = detectEcosystem(f.name)
     const key = Object.keys(ECOSYSTEMS).find(k => ECOSYSTEMS[k] === e) || 'npm'
     setActiveEco(key)

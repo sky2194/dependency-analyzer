@@ -67,11 +67,16 @@ export default function Scanning() {
         if (typeof setScanning === 'function') setScanning(false)
 
         const status = err?.response?.status
+        const serverMsg = err?.response?.data?.error
         let msg = 'Scan failed — please try again'
-        if (status === 408) msg = 'Scan timed out — try a smaller file'
-        if (status === 413) msg = 'File too large — maximum 512KB'
-        if (status === 429) msg = 'Too many requests — wait 60s and try again'
-        if (status === 403) msg = 'Request blocked — signature mismatch'
+        if (!err?.response) msg = err?.code === 'ECONNABORTED'
+          ? 'Scan timed out — try a smaller file'
+          : 'Could not reach the scanner — check your connection and try again'
+        else if (status === 400 && serverMsg) msg = serverMsg
+        else if (status === 408 || status === 504) msg = 'Scan timed out — the server took too long. Try again or use a smaller file'
+        else if (status === 413) msg = 'File too large — maximum 512KB'
+        else if (status === 429) msg = serverMsg || 'Too many requests — wait 60s and try again'
+        else if (status === 502 || status === 503) msg = 'Scanner is temporarily unavailable — try again in a minute'
 
         setScanError(msg)
       }

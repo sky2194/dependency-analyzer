@@ -69,10 +69,10 @@ export default function App() {
     if (!isoString) return 'var(--text-muted)'
     const now = new Date()
     const then = new Date(isoString)
-    const diffMs = now - then
-    const diffMins = Math.floor(diffMs / 60000)
-    if (diffMins < 30) return 'var(--green)'
-    if (diffMins < 120) return 'var(--yellow)'
+    // OSV syncs once a day: fresh < 26h, late < 48h, stale after that
+    const diffHours = (now - then) / 3600000
+    if (diffHours < 26) return 'var(--green)'
+    if (diffHours < 48) return 'var(--yellow)'
     return 'var(--red)'
   }
 

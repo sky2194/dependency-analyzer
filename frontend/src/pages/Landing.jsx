@@ -311,10 +311,10 @@ export default function Landing() {
             const linkMap = {
               'Scanner': () => navigate('/scan'),
               'Knowledge Base': () => navigate('/learn'),
-              'NVD': () => window.open('https://nvd.nist.gov', '_blank'),
-              'OSV': () => window.open('https://osv.dev', '_blank'),
-              'GitHub Advisory': () => window.open('https://github.com/advisories', '_blank'),
-              'Source on GitHub': () => window.open('https://github.com/sky2194/dependency-analyzer', '_blank'),
+              'NVD': () => window.open('https://nvd.nist.gov', '_blank', 'noopener,noreferrer'),
+              'OSV': () => window.open('https://osv.dev', '_blank', 'noopener,noreferrer'),
+              'GitHub Advisory': () => window.open('https://github.com/advisories', '_blank', 'noopener,noreferrer'),
+              'Source on GitHub': () => window.open('https://github.com/sky2194/dependency-analyzer', '_blank', 'noopener,noreferrer'),
             }
             return <div key={title}><div className="lp-footer-col-title">{title}</div><div className="lp-footer-links">{links.filter(l => l).map(l => <button key={l} onClick={linkMap[l] || (() => {})}>{l}</button>)}</div></div>
           })}
